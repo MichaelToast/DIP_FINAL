@@ -83,6 +83,35 @@ def get_motion_blur_kernel(x, y, thickness=1, ksize=21):
     blur_kernel = cv2.line(blur_kernel, (c+x,c+y), (c,c), (255,), thickness)
     return blur_kernel
 
+###################################################################
+# Blur Correction
+###################################################################
+def winer_deconvolution(blurred_img, psf_kernel, snr=10000):
+    img_f = np.float32(blurred_img) / 255.0
+    h, w = img_f.shape[:2]
+    kh, kw = psf_kernel.shape
+    
+    # normalize and pad the PSF kernel to match image height & width
+    psf_norm = psf_kernel / np.sum(psf_kernel)
+    psf_padded = np.zeros((h, w), dtype=np.float32)
+    y_start, x_start = (h - kh) // 2, (w - kw) // 2
+    psf_padded[y_start:y_start+kh, x_start:x_start+kw] = psf_norm
+    
+    # Shift center to (0,0) and compute 2D FFT of the PSF
+    psf_shifted = np.fft.ifftshift(psf_padded)
+    psf_fft = np.fft.fft2(psf_shifted)
+    wiener_filter = np.conj(psf_fft) / (np.abs(psf_fft) ** 2 + (1.0 / snr))
+    
+    # FOR EACH CHANNEL
+    if img_f.ndim == 3:
+        wiener_filter = wiener_filter[:, :, np.newaxis]
+        
+    # Comput the 2d FFD across (0,1) and decnvolve
+    img_fft = np.fft.fft2(img_f, axes=(0, 1))
+    restored = np.abs(np.fft.ifft2(img_fft * wiener_filter, axes=(0, 1)))
+    
+    return np.uint8(np.clip(restored * 255, 0, 255))
+
 
 
 def main(kernel_size):
@@ -105,9 +134,9 @@ def main(kernel_size):
     cv2.imwrite( f"{output_image_path}\\diagonal_kernel_{kernel_size}.png", diagonal_kernel)
 
     # vertical. looks like these are generally a lot weaker if we just do horizontal and veritcal
-    new_kernel = get_motion_blur_kernel(x=0, y=10, thickness=1, ksize=kernel_size * 80)
-    cv2.imwrite( f"{output_image_path}\\new_kernel_{kernel_size}.png", new_kernel)
-    new_kernel /= new_kernel.sum()
+    # new_kernel = get_motion_blur_kernel(x=0, y=10, thickness=1, ksize=kernel_size * 80)
+    # cv2.imwrite( f"{output_image_path}\\new_kernel_{kernel_size}.png", new_kernel)
+    # new_kernel /= new_kernel.sum()
 
 
     # For each of the images
@@ -125,13 +154,16 @@ def main(kernel_size):
 
         blurred_img = apply_blur(img, horizontal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", blurred_img)
+        reconstructed_img = winer_deconvolution(blurred_img,horizontal_kernel, snr=10000)
+        cv2.imwrite( f"{output_image_path}\\RECONSTRUCTED_{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", reconstructed_img)
+
 
         blurred_img = cv2.filter2D(img, ddepth=-1, kernel=diagonal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_diagonal_size_{kernel_size}.{image_extention}", blurred_img)
 
 
-        blurred_img = cv2.filter2D(img, ddepth=-1, kernel=new_kernel)
-        cv2.imwrite( f"{output_image_path}\\{image_title}_new_blurred_size_{kernel_size}.{image_extention}", blurred_img)
+        # blurred_img = cv2.filter2D(img, ddepth=-1, kernel=new_kernel)
+        # cv2.imwrite( f"{output_image_path}\\{image_title}_new_blurred_size_{kernel_size}.{image_extention}", blurred_img)
 
 
         # For horizontal 
@@ -143,6 +175,9 @@ def main(kernel_size):
 
         result = high_freq_energy_ratio(blurred_img, img)
         print(f"High Frequency Energy Ratio: {result} ")
+
+
+        
 
 
         
