@@ -33,23 +33,24 @@ def staticMichaelsonContrast(img, axis = 0):
 
     return float((l_max - l_min) / (l_max + l_min))
 
-def modulationTransfer(imgBlurred, imgStatic):
-    c_static = local_michelson_contrast(roi_static)
+def modulationTransfer(imgBlurred, imgStatic, axis = 0):
+    c_static = staticMichaelsonContrast(imgStatic, axis=axis)
     if c_static == 0:
         return 0.0
-    return local_michelson_contrast(roi_blurred) / c_static
+    return staticMichaelsonContrast(imgBlurred, axis=axis) / c_static
 
 '''
 Breaking the image down into sine waves of different frequencies and orientations. 
 0 - High frequency wiped out - Heavy motion blur
 1 - High Frequency survived - Almost no motion blur 
+ratio of mean Fourier magnitudes
 '''
 def high_freq_energy_ratio(img_blurred, img_static):
     def high_freq_mag(img):
         f = np.fft.fftshift(np.fft.fft2(img.astype(np.float64)))
         mag = np.abs(f)
         # Mask out the low-frequency center (DC component)
-        h, w = mag.shape
+        h, w = mag.shape[:2]
         cy, cx = h // 2, w // 2
         r = min(h, w) // 8
         y, x = np.ogrid[:h, :w]
@@ -63,11 +64,51 @@ def high_freq_energy_ratio(img_blurred, img_static):
 ###################################################################
 def apply_blur(img, kernel):
     return cv2.filter2D(img, -1, kernel)
-    
+
+'''
+Obtains Motion Blur Kernel
+Inputs:
+    x - horizontal direction of blur
+    y - vertical direction of blur
+    thickness - thickness of blur kernel line
+    ksize - size of blur kernel
+Outputs:
+    blur_kernel
+'''
+def get_motion_blur_kernel(x, y, thickness=1, ksize=21):
+    blur_kernel = np.zeros((ksize, ksize))
+    c = int(ksize/2)
+
+    blur_kernel = np.zeros((ksize, ksize))
+    blur_kernel = cv2.line(blur_kernel, (c+x,c+y), (c,c), (255,), thickness)
+    return blur_kernel
+
+
 
 def main(kernel_size):
     kernel_size = kernel_size
     kernel_base = np.zeros((kernel_size, kernel_size))  
+    # MAKING A VERITCAL KERNEL
+    veritcal_kernel = np.copy(kernel_base)
+    veritcal_kernel[:, int((kernel_size - 1)/2)] = np.ones(kernel_size) # fill the middle with 0's
+    veritcal_kernel /= kernel_size # normalize
+
+    # MAKING A HORIZONTAL KERNEL
+    horizontal_kernel = np.copy(kernel_base)
+    horizontal_kernel[int((kernel_size - 1)/2), :] = np.ones(kernel_size) # fill the middle with 0's
+    horizontal_kernel /= kernel_size # normalize
+    cv2.imwrite( f"{output_image_path}\\horizontal_kernel_{kernel_size}.png", horizontal_kernel)
+
+    # MAKING A DIAGONAL KERNEL
+    diagonal_kernel = get_motion_blur_kernel(x=-25, y=15, thickness=1, ksize=kernel_size)
+    diagonal_kernel /= diagonal_kernel.sum()
+    cv2.imwrite( f"{output_image_path}\\diagonal_kernel_{kernel_size}.png", diagonal_kernel)
+
+    # vertical. looks like these are generally a lot weaker if we just do horizontal and veritcal
+    new_kernel = get_motion_blur_kernel(x=0, y=10, thickness=1, ksize=kernel_size * 80)
+    cv2.imwrite( f"{output_image_path}\\new_kernel_{kernel_size}.png", new_kernel)
+    new_kernel /= new_kernel.sum()
+
 
     # For each of the images
     for i in image_names:
@@ -79,21 +120,29 @@ def main(kernel_size):
         image_title = i.split(".")[0]
         image_extention = i.split(".")[1]
 
-        # MAKING A VERITCAL KERNEL
-        veritcal_kernel = np.copy(kernel_base)
-        veritcal_kernel[:, int((kernel_size - 1)/2)] = np.ones(kernel_size) # fill the middle with 0's
-        veritcal_kernel /= kernel_size # normalize
-
         blurred_img = apply_blur(img, veritcal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_vertical_size_{kernel_size}.{image_extention}", blurred_img)
 
-        # MAKING A HORIZONTAL KERNEL
-        horizontal_kernel = np.copy(kernel_base)
-        horizontal_kernel[int((kernel_size - 1)/2), :] = np.ones(kernel_size) # fill the middle with 0's
-        horizontal_kernel /= kernel_size # normalize
-
         blurred_img = apply_blur(img, horizontal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", blurred_img)
+
+        blurred_img = cv2.filter2D(img, ddepth=-1, kernel=diagonal_kernel)
+        cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_diagonal_size_{kernel_size}.{image_extention}", blurred_img)
+
+
+        blurred_img = cv2.filter2D(img, ddepth=-1, kernel=new_kernel)
+        cv2.imwrite( f"{output_image_path}\\{image_title}_new_blurred_size_{kernel_size}.{image_extention}", blurred_img)
+
+
+        # For horizontal 
+        result = modulationTransfer(blurred_img, img, axis=1)
+        print(f"modulation Transfer: {result} ")
+
+        result = staticMichaelsonContrast(blurred_img, axis=1)
+        print(f"static Michaelson Contrast: {result} ")
+
+        result = high_freq_energy_ratio(blurred_img, img)
+        print(f"High Frequency Energy Ratio: {result} ")
 
 
         
