@@ -112,7 +112,118 @@ def winer_deconvolution(blurred_img, psf_kernel, snr=10000):
     
     return np.uint8(np.clip(restored * 255, 0, 255))
 
+import cv2
+import numpy as np
 
+###################################################################
+# Blur Estimation (Angle)
+###################################################################
+'''
+Obtains angle of blur
+Inputs:
+    img - blurred image for estimation
+Outputs:
+    angle of blur (90 = vertical, 0 = horizontal)
+'''
+def estimate_blur_angle(img):
+    # Grayscale image
+    if img.ndim == 3:
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    else:
+        gray = img.astype(np.float32)
+
+    # Reduce artifacting
+    h, w = gray.shape
+    win_y = np.hanning(h)
+    win_x = np.hanning(w)
+    windowed = gray * np.outer(win_y, win_x)
+
+    # FFT and shift zero-frequency component to center
+    f = np.fft.fft2(windowed)
+    fshift = np.fft.fftshift(f)
+    magnitude_spectrum = np.log1p(np.abs(fshift))
+
+    # Normalize to 0-255 and isolate central high-energy lobe
+    spec_norm = cv2.normalize(magnitude_spectrum, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    
+    # Mask out the DC center and extreme outer corners
+    cy, cx = h // 2, w // 2
+    y_grid, x_grid = np.ogrid[:h, :w]
+    dist_sq = ((x_grid - cx) / (w / 2)) ** 2 + ((y_grid - cy) / (h / 2)) ** 2
+    ring_mask = (dist_sq > 0.002) & (dist_sq < 0.35)
+
+    # Threshold top brightest spectral pixels
+    masked_vals = spec_norm[ring_mask]
+    thresh_val = np.percentile(masked_vals, 97)
+    binary_ridge = (spec_norm >= thresh_val) & ring_mask
+
+    # Extract coordinates and compute orientation via PCA
+    ys, xs = np.nonzero(binary_ridge)
+    if len(xs) < 5:
+        return 0.0
+
+    coords = np.column_stack((xs - cx, ys - cy)).astype(np.float64)
+    cov = np.cov(coords, rowvar=False)
+    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+
+    # Principal eigenvector of the spectral ridge
+    vx, vy = eigenvectors[:, np.argmax(eigenvalues)]
+
+    # The spatial blur angle is perpendicular to the spectral ridge
+    ridge_angle = np.degrees(np.arctan2(-vy, vx))
+    blur_angle = (ridge_angle + 90.0) % 180.0
+
+    return float(blur_angle)
+
+from scipy.ndimage import rotate
+from scipy.stats import skew
+
+###################################################################
+# Blur Estimation (Direction)
+###################################################################
+'''
+Obtains direction of blur
+Inputs:
+    img - blurred image for estimation
+Outputs:
+    direction of blur in degrees (0-360)
+'''
+def estimate_blur_direction(image: np.ndarray, blur_angle_deg: float) -> float:
+    # Grayscale
+    if image.ndim == 3:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    else:
+        gray = image.astype(np.float32)
+
+    # Align blur angle
+    aligned = rotate(gray, angle=-blur_angle_deg, reshape=False, order=1, mode="reflect")
+
+    # Crop central 70% to avoid border interpolation artifacts from rotation
+    h, w = aligned.shape
+    margin_y, margin_x = int(h * 0.15), int(w * 0.15)
+    roi = aligned[margin_y : h - margin_y, margin_x : w - margin_x]
+
+    # Find gradiant and laplacian on axis
+    grad_x = cv2.Sobel(roi, cv2.CV_32F, 1, 0, ksize=3)
+    laplacian_x = cv2.Sobel(grad_x, cv2.CV_32F, 1, 0, ksize=3)
+
+    # Focus on edges
+    edge_mask = np.abs(grad_x) > np.percentile(np.abs(grad_x), 85)
+    if np.sum(edge_mask) < 20:
+        return float(blur_angle_deg)
+
+    # Measure signed asymmetry of the second derivative weighted by gradient sign
+    # Sharp leading edge followed by a soft trailing tail creates asymmetric curvature
+    signed_asymmetry = laplacian_x[edge_mask] * np.sign(grad_x[edge_mask])
+    asymmetry_score = skew(signed_asymmetry)
+
+    # If asymmetry indicates motion opposite to +X, flip by 180 degrees
+    if asymmetry_score < 0:
+        direction_deg = (blur_angle_deg + 180.0) % 360.0
+    else:
+        direction_deg = blur_angle_deg % 360.0
+
+    return float(direction_deg)
 
 def main(kernel_size):
     kernel_size = kernel_size
@@ -152,15 +263,26 @@ def main(kernel_size):
         blurred_img = apply_blur(img, veritcal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_vertical_size_{kernel_size}.{image_extention}", blurred_img)
 
+        vertAngle = estimate_blur_angle(blurred_img)
+        print(f"Vertical Angle: {vertAngle}")
+        print(f"Vertical Direction: {estimate_blur_direction(blurred_img, vertAngle)}")
+
         blurred_img = apply_blur(img, horizontal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", blurred_img)
         reconstructed_img = winer_deconvolution(blurred_img,horizontal_kernel, snr=10000)
         cv2.imwrite( f"{output_image_path}\\RECONSTRUCTED_{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", reconstructed_img)
 
+        horAngle = estimate_blur_angle(blurred_img)
+        print(f"Horizontal Angle: {horAngle}")
+        print(f"Horizontal Direction: {estimate_blur_direction(blurred_img, horAngle)}")
+
 
         blurred_img = cv2.filter2D(img, ddepth=-1, kernel=diagonal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_diagonal_size_{kernel_size}.{image_extention}", blurred_img)
 
+        diaAngle = estimate_blur_angle(blurred_img)
+        print(f"Diagonal Angle: {diaAngle}")
+        print(f"Diagonal Direction: {estimate_blur_direction(blurred_img, diaAngle)}")
 
         # blurred_img = cv2.filter2D(img, ddepth=-1, kernel=new_kernel)
         # cv2.imwrite( f"{output_image_path}\\{image_title}_new_blurred_size_{kernel_size}.{image_extention}", blurred_img)
