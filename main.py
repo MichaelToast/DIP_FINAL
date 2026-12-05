@@ -6,7 +6,6 @@ from skimage.feature import blob_log
 from env_variables import env
 from scipy.ndimage import rotate
 from scipy.stats import skew
-# from stopwatch import Stopwatch
 
 base_image_path = env["base_image_path"]
 output_image_path = env["output_image_path"]
@@ -71,14 +70,11 @@ def apply_blur(img, kernel):
     return cv2.filter2D(img, -1, kernel)
 
 '''
-Obtains Motion Blur Kernel
-Inputs:
-    x - horizontal direction of blur
-    y - vertical direction of blur
-    thickness - thickness of blur kernel line
-    ksize - size of blur kernel
-Outputs:
-    blur_kernel
+Obtains Motion Blur Kernel:
+x - horizontal direction of blur
+y - vertical direction of blur
+thickness - thickness of blur kernel line
+ksize - size of blur kernel
 '''
 def get_motion_blur_kernel(x, y, thickness=1, ksize=21):
     blur_kernel = np.zeros((ksize, ksize))
@@ -88,6 +84,37 @@ def get_motion_blur_kernel(x, y, thickness=1, ksize=21):
     blur_kernel = cv2.line(blur_kernel, (c+x,c+y), (c,c), (255,), thickness)
     return blur_kernel
 
+''' Creating a kernel from the length and angle'''
+def get_motion_blur_kernel_angle(length, angle):
+    size = int(np.ceil(length))
+    size = max(size, 3)
+
+    # Make kernel dimensions odd
+    if size % 2 == 0:
+        size += 1
+
+    kernel = np.zeros((size, size), dtype=np.float32)
+
+    center = size // 2
+    radius = (length - 1) / 2.0
+
+    # Convert Cartesian angle to image coordinates
+    theta = np.radians(angle)
+
+    dx = np.cos(theta)
+    dy = -np.sin(theta)
+
+    x1 = int(round(center - radius * dx))
+    y1 = int(round(center - radius * dy))
+    x2 = int(round(center + radius * dx))
+    y2 = int(round(center + radius * dy))
+
+    cv2.line(kernel,(x1, y1),(x2, y2),color=1.0,thickness=1)
+
+    # Normalize so PSF energy sums to 1
+    kernel /= np.sum(kernel)
+
+    return kernel
 ###################################################################
 # Blur Correction
 ###################################################################
@@ -121,11 +148,7 @@ def winer_deconvolution(blurred_img, psf_kernel, snr=10000):
 # Blur Estimation (Angle)
 ###################################################################
 '''
-Obtains angle of blur
-Inputs:
-    img - blurred image for estimation
-Outputs:
-    angle of blur (90 = vertical, 0 = horizontal)
+Obtains angle of blur - angle of blur (90 = vertical, 0 = horizontal)
 '''
 def estimate_blur_angle(img):
     # Grayscale image
@@ -178,16 +201,11 @@ def estimate_blur_angle(img):
     return float(blur_angle)
 
 
-
 ###################################################################
 # Blur Estimation (Direction)
 ###################################################################
 '''
-Obtains direction of blur
-Inputs:
-    img - blurred image for estimation
-Outputs:
-    direction of blur in degrees (0-360)
+Get the direction of the blur - direction in degrees (0-360)
 '''
 def estimate_blur_direction(image: np.ndarray, blur_angle_deg: float) -> float:
     # Grayscale
@@ -246,9 +264,9 @@ def main(kernel_size):
     cv2.imwrite( f"{output_image_path}\\diagonal_kernel_{kernel_size}.png", diagonal_kernel)
 
     # vertical. looks like these are generally a lot weaker if we just do horizontal and veritcal
-    # new_kernel = get_motion_blur_kernel(x=0, y=10, thickness=1, ksize=kernel_size * 80)
-    # cv2.imwrite( f"{output_image_path}\\new_kernel_{kernel_size}.png", new_kernel)
-    # new_kernel /= new_kernel.sum()
+    new_kernel = get_motion_blur_kernel(x=0, y=10, thickness=1, ksize=kernel_size * 80)
+    cv2.imwrite( f"{output_image_path}\\new_kernel_{kernel_size}.png", new_kernel)
+    new_kernel /= new_kernel.sum()
 
 
     # For each of the images
@@ -299,15 +317,15 @@ def main(kernel_size):
 
 
         # DIAGONAL BLUR
-        # blurred_img = cv2.filter2D(img, ddepth=-1, kernel=diagonal_kernel)
-        # cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_diagonal_size_{kernel_size}.{image_extention}", blurred_img)
+        blurred_img = cv2.filter2D(img, ddepth=-1, kernel=diagonal_kernel)
+        cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_diagonal_size_{kernel_size}.{image_extention}", blurred_img)
 
-        # diaAngle = estimate_blur_angle(blurred_img)
-        # print(f"Diagonal Angle: {diaAngle}")
-        # print(f"Diagonal Direction: {estimate_blur_direction(blurred_img, diaAngle)}")
+        diaAngle = estimate_blur_angle(blurred_img)
+        print(f"Diagonal Angle: {diaAngle}")
+        print(f"Diagonal Direction: {estimate_blur_direction(blurred_img, diaAngle)}")
 
-        # blurred_img = cv2.filter2D(img, ddepth=-1, kernel=new_kernel)
-        # cv2.imwrite( f"{output_image_path}\\{image_title}_new_blurred_size_{kernel_size}.{image_extention}", blurred_img)
+        blurred_img = cv2.filter2D(img, ddepth=-1, kernel=new_kernel)
+        cv2.imwrite( f"{output_image_path}\\{image_title}_new_blurred_size_{kernel_size}.{image_extention}", blurred_img)
 
 
         # print(f"#########################{image_title}#############################")
