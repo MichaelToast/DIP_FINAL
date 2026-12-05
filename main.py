@@ -4,6 +4,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 from skimage.feature import blob_log
 from env_variables import env
+from scipy.ndimage import rotate
+from scipy.stats import skew
 # from stopwatch import Stopwatch
 
 base_image_path = env["base_image_path"]
@@ -33,6 +35,7 @@ def staticMichaelsonContrast(img, axis = 0):
 
     return float((l_max - l_min) / (l_max + l_min))
 
+# This is the measured intensity variation
 def modulationTransfer(imgBlurred, imgStatic, axis = 0):
     c_static = staticMichaelsonContrast(imgStatic, axis=axis)
     if c_static == 0:
@@ -41,6 +44,7 @@ def modulationTransfer(imgBlurred, imgStatic, axis = 0):
 
 '''
 Breaking the image down into sine waves of different frequencies and orientations. 
+Compare how much high-frequency information survives after applying blur
 0 - High frequency wiped out - Heavy motion blur
 1 - High Frequency survived - Almost no motion blur 
 ratio of mean Fourier magnitudes
@@ -55,7 +59,8 @@ def high_freq_energy_ratio(img_blurred, img_static):
         r = min(h, w) // 8
         y, x = np.ogrid[:h, :w]
         mask = (x - cx)**2 + (y - cy)**2 > r**2
-        return np.mean(mag[mask])
+        # return np.mean(mag[mask])
+        return np.mean(mag[mask] ** 2)
 
     return float(high_freq_mag(img_blurred) / high_freq_mag(img_static))
 
@@ -111,9 +116,6 @@ def winer_deconvolution(blurred_img, psf_kernel, snr=10000):
     restored = np.abs(np.fft.ifft2(img_fft * wiener_filter, axes=(0, 1)))
     
     return np.uint8(np.clip(restored * 255, 0, 255))
-
-import cv2
-import numpy as np
 
 ###################################################################
 # Blur Estimation (Angle)
@@ -175,8 +177,7 @@ def estimate_blur_angle(img):
 
     return float(blur_angle)
 
-from scipy.ndimage import rotate
-from scipy.stats import skew
+
 
 ###################################################################
 # Blur Estimation (Direction)
@@ -260,51 +261,56 @@ def main(kernel_size):
         image_title = i.split(".")[0]
         image_extention = i.split(".")[1]
 
+        print(f"######################### {image_title} #############################")
+        # VERTICAL BLUR
         blurred_img = apply_blur(img, veritcal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_vertical_size_{kernel_size}.{image_extention}", blurred_img)
-
         vertAngle = estimate_blur_angle(blurred_img)
         print(f"Vertical Angle: {vertAngle}")
         print(f"Vertical Direction: {estimate_blur_direction(blurred_img, vertAngle)}")
+        result = modulationTransfer(blurred_img, img, axis=0)
+        print(f"modulation Transfer: {result} ")
+        result = staticMichaelsonContrast(blurred_img, axis=0)
+        print(f"static Michaelson Contrast: {result} ")
+        result = high_freq_energy_ratio(blurred_img, img)
+        print(f"High Frequency Energy Ratio: {result} ")
+        horAngle = estimate_blur_angle(blurred_img)
+        
 
+        print(f"######################### {image_title} #############################")
+
+
+        # HORIZONTAL BLUR
         blurred_img = apply_blur(img, horizontal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", blurred_img)
-        reconstructed_img = winer_deconvolution(blurred_img,horizontal_kernel, snr=10000)
-        cv2.imwrite( f"{output_image_path}\\RECONSTRUCTED_{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", reconstructed_img)
+        # reconstructed_img = winer_deconvolution(blurred_img,horizontal_kernel, snr=10000)
+        # cv2.imwrite( f"{output_image_path}\\RECONSTRUCTED_{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", reconstructed_img)
 
-        horAngle = estimate_blur_angle(blurred_img)
+        # For VERTICAL stripes axis = 0 
         print(f"Horizontal Angle: {horAngle}")
         print(f"Horizontal Direction: {estimate_blur_direction(blurred_img, horAngle)}")
+        result = modulationTransfer(blurred_img, img, axis=0)
+        print(f"modulation Transfer: {result} ")
+        result = staticMichaelsonContrast(blurred_img, axis=0)
+        print(f"static Michaelson Contrast: {result} ")
+        result = high_freq_energy_ratio(blurred_img, img)
+        print(f"High Frequency Energy Ratio: {result} ")
+        horAngle = estimate_blur_angle(blurred_img)
 
 
-        blurred_img = cv2.filter2D(img, ddepth=-1, kernel=diagonal_kernel)
-        cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_diagonal_size_{kernel_size}.{image_extention}", blurred_img)
+        # DIAGONAL BLUR
+        # blurred_img = cv2.filter2D(img, ddepth=-1, kernel=diagonal_kernel)
+        # cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_diagonal_size_{kernel_size}.{image_extention}", blurred_img)
 
-        diaAngle = estimate_blur_angle(blurred_img)
-        print(f"Diagonal Angle: {diaAngle}")
-        print(f"Diagonal Direction: {estimate_blur_direction(blurred_img, diaAngle)}")
+        # diaAngle = estimate_blur_angle(blurred_img)
+        # print(f"Diagonal Angle: {diaAngle}")
+        # print(f"Diagonal Direction: {estimate_blur_direction(blurred_img, diaAngle)}")
 
         # blurred_img = cv2.filter2D(img, ddepth=-1, kernel=new_kernel)
         # cv2.imwrite( f"{output_image_path}\\{image_title}_new_blurred_size_{kernel_size}.{image_extention}", blurred_img)
 
 
-        # For horizontal 
-        result = modulationTransfer(blurred_img, img, axis=1)
-        print(f"modulation Transfer: {result} ")
-
-        result = staticMichaelsonContrast(blurred_img, axis=1)
-        print(f"static Michaelson Contrast: {result} ")
-
-        result = high_freq_energy_ratio(blurred_img, img)
-        print(f"High Frequency Energy Ratio: {result} ")
-
-
-        
-
-
-        
-
-        
+        # print(f"#########################{image_title}#############################")
         
         # img = cv2.GaussianBlur(img, (0, 0), sigmaX=sigma, sigmaY=sigma)
         # cv2.imwrite( f"{output_image_path}\\{image_title}_blurred.{image_extention}", img)
