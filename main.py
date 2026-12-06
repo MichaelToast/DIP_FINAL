@@ -49,6 +49,9 @@ Compare how much high-frequency information survives after applying blur
 ratio of mean Fourier magnitudes
 '''
 def high_freq_energy_ratio(img_blurred, img_static):
+    # Need to be in grayscale
+    img_blurred = cv2.cvtColor(img_blurred, cv2.COLOR_BGR2GRAY)
+    img_static = cv2.cvtColor(img_static, cv2.COLOR_BGR2GRAY)
     def high_freq_mag(img):
         f = np.fft.fftshift(np.fft.fft2(img.astype(np.float64)))
         mag = np.abs(f)
@@ -301,8 +304,9 @@ def main(kernel_size):
         # HORIZONTAL BLUR
         blurred_img = apply_blur(img, horizontal_kernel)
         cv2.imwrite( f"{output_image_path}\\{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", blurred_img)
-        # reconstructed_img = winer_deconvolution(blurred_img,horizontal_kernel, snr=10000)
-        # cv2.imwrite( f"{output_image_path}\\RECONSTRUCTED_{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", reconstructed_img)
+        # THIS IS THE IDEAL SCENARIO
+        reconstructed_img = winer_deconvolution(blurred_img,horizontal_kernel, snr=10000)
+        cv2.imwrite( f"{output_image_path}\\RECONSTRUCTED_{image_title}_blurred_horizontal_size_{kernel_size}.{image_extention}", reconstructed_img)
 
         # For VERTICAL stripes axis = 0 
         print(f"Horizontal Angle: {horAngle}")
